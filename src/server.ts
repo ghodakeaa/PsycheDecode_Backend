@@ -1,80 +1,63 @@
-﻿import express from "express";
-import cors from "cors";
-import helmet from "helmet";
-import dotenv from "dotenv";
-import rateLimit from "express-rate-limit";
+import "dotenv/config";
+import type { Server } from "node:http";
+import type { PrismaClient } from "@prisma/client";
 import prisma from "./config/database";
+import { parseAppConfig } from "./config/env";
+import type { AppConfig } from "./config/env";
+import { createApp } from "./app";
 
-dotenv.config();
+type ServerDatabase = Pick<PrismaClient, "$queryRaw" | "$disconnect">;
 
-const app = express();
+export function startServer(
+  config: AppConfig = parseAppConfig(),
+  database: ServerDatabase = prisma,
+  host = "0.0.0.0",
+): { server: Server; shutdown: () => Promise<void> } {
+  const app = createApp(database, config.allowedOrigins);
+  const server = app.listen(config.port, host, () => {
+    const address = server.address();
+    const port = address && typeof address === "object" ? address.port : config.port;
+    console.log(`PsycheDecode API running on port ${port}`);
+  });
 
-const PORT = Number(process.env.PORT) || 8000;
-
-const allowedOrigins = (process.env.FRONTEND_URL || "")
-  .split(",")
-  .map(origin => origin.trim())
-  .filter(Boolean);
-
-app.use(helmet());
-
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) {
-      return callback(null, true);
+  let shuttingDown = false;
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) {
+      return;
     }
-    return callback(new Error("Origin not allowed by CORS"));
-  },
-  credentials: true
-}));
 
-app.use(express.json({ limit: "1mb" }));
+    shuttingDown = true;
+    process.off("SIGTERM", handleSignal);
+    process.off("SIGINT", handleSignal);
+    console.log("Shutting down API...");
 
-app.use(rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 200,
-  standardHeaders: "draft-7",
-  legacyHeaders: false
-}));
-
-app.get("/api/health", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    service: "PsycheDecode API",
-    status: "running",
-    timestamp: new Date().toISOString()
-  });
-});
-
-app.get("/api/health/db", async (_req, res) => {
-  try {
-    await prisma.$queryRaw`SELECT 1`;
-
-    res.status(200).json({
-      success: true,
-      database: "connected"
+    const closeError = await new Promise<Error | undefined>((resolve) => {
+      server.close((error) => resolve(error));
     });
-  } catch (error) {
-    console.error("Database health check failed:", error);
 
-    res.status(503).json({
-      success: false,
-      database: "unavailable"
-    });
-  }
-});
+    if (closeError) {
+      console.error("HTTP server shutdown failed");
+      process.exitCode = 1;
+    }
 
-const server = app.listen(PORT, "0.0.0.0", () => {
-  console.log(`PsycheDecode API running on port ${PORT}`);
-});
+    try {
+      await database.$disconnect();
+      console.log("API shutdown complete");
+    } catch {
+      console.error("Database client shutdown failed");
+      process.exitCode = 1;
+    }
+  };
 
-async function shutdown() {
-  console.log("Shutting down API...");
-  server.close(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
-  });
+  const handleSignal = () => {
+    void shutdown();
+  };
+  process.on("SIGTERM", handleSignal);
+  process.on("SIGINT", handleSignal);
+
+  return { server, shutdown };
 }
 
-process.on("SIGTERM", shutdown);
-process.on("SIGINT", shutdown);
+if (require.main === module) {
+  startServer();
+}
