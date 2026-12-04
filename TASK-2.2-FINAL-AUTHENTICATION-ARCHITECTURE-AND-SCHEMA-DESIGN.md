@@ -1,9 +1,9 @@
 # PsycheDecode — Task 2.2: Final Authentication Architecture and Schema Design
 
-**Document type:** Design specification; not an implementation or migration authorization  
+**Document type:** Design specification with a scoped Phase 1 implementation amendment
 **Repository reviewed:** `E:\Amol\PsycheDecode\PsycheDecode_Backend`  
 **Organization boundary:** One organization per separate installation and database; no shared Release 1 organization/practice table  
-**Database safety:** No MySQL connection, SQL, Prisma command, database access, or database operation was made for this task.
+**Database safety:** The Task 2.2 design audit made no MySQL connection or Prisma/database operation. The separately authorized Phase 1 implementation ran Prisma Client generation and an offline schema-to-schema diff only; it did not connect to MySQL or apply a migration.
 
 ## Status key
 
@@ -18,28 +18,28 @@ No PENDING item below should be treated as approved merely because this document
 
 **CONFIRMED:** Release 1 authenticates registered users with email and password only. Passwords must use Argon2id; staff/privileged account roles require TOTP MFA; sessions expire after 30 minutes idle and have a maximum seven-day remember-me lifetime on trusted devices. Password reset is generic, single-use, and expires after 15 minutes. D04 requires controlled privileged provisioning, independent approval where specified, no self-escalation, disabled break-glass, audit, and scheduled access reviews.
 
-**EXISTING:** The backend is an Express 5 / TypeScript / Prisma / MySQL service with a minimal `User` model, a single global process-memory rate limiter, security/error middleware, and no authentication, sessions, MFA, password reset, authorization middleware, or durable security audit implementation.
+**EXISTING:** The backend is an Express 5 / TypeScript / Prisma / MySQL service. Phase 1 adds Client-only registration and email verification to the minimal `User` model. Opaque sessions, login, MFA, password reset, authorization middleware, and durable security audit remain unimplemented.
 
-**PROPOSED:** Use opaque server-side sessions with high-entropy random tokens whose SHA-256 hashes are stored in MySQL; short-lived, purpose-bound MFA challenges; Argon2id password storage; authenticated encryption for TOTP secrets; one-time hashed recovery/reset tokens; deny-by-default role-to-permission policy plus service-level object checks; explicit provisioning/approval records; and durable append-only audit events. Use a shared rate-limit backend for multi-instance production only after its availability and provider are approved.
+**PROPOSED for later phases:** Use opaque server-side sessions with high-entropy random tokens whose SHA-256 hashes are stored in MySQL; short-lived, purpose-bound MFA challenges; authenticated encryption for TOTP secrets; one-time hashed recovery/reset tokens; deny-by-default role-to-permission policy plus service-level object checks; explicit provisioning/approval records; and durable append-only audit events. Use a shared rate-limit backend for multi-instance production only after its availability and provider are approved.
 
-**PENDING:** Argon2id package and benchmark parameters; TOTP package; email delivery provider; encryption/KMS provider and key operations; shared rate-limit store; trusted-device semantics and whether device trust can ever suppress MFA (recommendation: no); re-authentication window; password maximum length and email-verification policy; detailed clinical/privacy permissions and guardian authority; access-review evidence/retention; exact numeric rate limits; and production migration approval.
+**PENDING:** Argon2id production benchmark parameters; TOTP package; production email-delivery operations; encryption/KMS provider and key operations; shared rate-limit store; trusted-device semantics and whether device trust can ever suppress MFA (recommendation: no); re-authentication window; blocklist/compromised-password sources; detailed clinical/privacy permissions and guardian authority; access-review evidence/retention; exact numeric rate limits; and production migration approval. Phase 1 resolved email verification as a login prerequisite and implemented a 24-hour token lifetime. A Resend adapter is now available for development only.
 
-This design deliberately avoids JWT as an assumed solution, does not assign clinical permissions from account roles, and does not authorize any schema change, deployment, migration, or database access.
+This design deliberately avoids JWT as an assumed solution and does not assign clinical permissions from account roles. The Phase 1 user instruction separately authorized only the registration/verification implementation and an unapplied migration draft; this document does not authorize deployment, migration application, or database access.
 
 ## 2. Existing architecture baseline
 
 The following is verified from the current backend and prior Task 1 reports; recommendations in those reports were not assumed to be implemented unless present in the current source.
 
-- `package.json` uses Express 5, TypeScript, Prisma, MySQL, Zod, Helmet, CORS, `express-rate-limit`, bcrypt, `jsonwebtoken`, and `cookie-parser`. The latter packages are present but do not constitute implemented authentication. No Argon2id, TOTP, email-delivery, or shared rate-limit provider is configured.
-- `src/app.ts` applies Helmet, credentialed CORS, JSON parsing, and one process-memory limiter configured at 200 requests per 15 minutes. It has health routes, 404 handling, and centralized errors; it mounts no authentication routes.
+- `package.json` uses Express 5, TypeScript, Prisma, MySQL, Zod, Helmet, CORS, `express-rate-limit`, Argon2id, Resend, bcrypt, `jsonwebtoken`, and `cookie-parser`. Argon2id is used for Phase 1 password hashing; Resend is wired only for explicitly configured development runs. No TOTP or shared rate-limit provider is configured.
+- `src/app.ts` applies Helmet, credentialed CORS, JSON parsing, and a process-memory global limiter configured at 200 requests per 15 minutes. Phase 1 registration/verification routes also have endpoint-specific process-memory limits. Login/session routes remain absent.
 - CORS allows requests without an `Origin` and uses an exact configured-origin list for requests with one. CORS is not a CSRF defense.
 - `src/server.ts` imports `dotenv/config`, creates the app, listens on `0.0.0.0` by default, and handles shutdown. Tests can therefore load a developer `.env` unless the test process is isolated before module import.
-- `src/config/env.ts` validates `PORT`, `DATABASE_URL`, and `FRONTEND_URL`; production origins must use HTTPS. The Prisma schema also declares `SHADOW_DATABASE_URL`. This document did not inspect `.env` values.
-- `src/config/database.ts` constructs a shared `PrismaClient`. No authentication repository or service exists.
+- `src/config/env.ts` validates `PORT`, `DATABASE_URL`, `FRONTEND_URL`, and optional `EMAIL_VERIFICATION_URL`; production origins and configured verification URLs must use HTTPS. The Prisma schema also declares `SHADOW_DATABASE_URL`. This document did not inspect `.env` values.
+- `src/config/database.ts` constructs a shared `PrismaClient`. Phase 1 adds a registration repository/service; login/session repositories remain absent.
 - `src/middleware/errorHandler.ts` maps known codes to fixed public messages and sanitizes unexpected errors. This is not a durable security audit facility.
-- The current Prisma schema has `User { id, fullName, email, passwordHash, role, status, createdAt, updatedAt }`. `email` is unique; `role` and `status` are indexed. Current roles are `SUPER_ADMIN`, `ADMIN`, `PSYCHOLOGIST`, `COUNSELLOR`, `INTERN`, and `CLIENT`; statuses are `ACTIVE`, `INACTIVE`, and `SUSPENDED`.
-- The existing initial migration defines the `users` table. There are no authentication tables or role/permission relations.
-- Existing tests cover app health/errors, environment parsing, startup/shutdown with a fake database client, and migration-target validation. They do not test authentication or authorization. No test/build/Prisma command was run for this design task.
+- The current Prisma schema has `User` identity/credential/role/status fields plus nullable `emailVerifiedAt`, and a one-to-one `EmailVerificationToken` model. `email` is unique; `role` and `status` are indexed. Current roles are `SUPER_ADMIN`, `ADMIN`, `PSYCHOLOGIST`, `COUNSELLOR`, `INTERN`, and `CLIENT`; statuses are `ACTIVE`, `INACTIVE`, and `SUSPENDED`.
+- The existing initial migration still defines only the `users` baseline. Phase 1's additive SQL draft is outside `prisma/migrations` and has not been applied. There are no session/MFA/password-reset or role/permission relations.
+- Existing tests cover app health/errors, environment parsing, startup/shutdown with a fake database client, migration-target validation, and registration/verification using mocked persistence and local-only email delivery. Login/session and authorization remain untested because they are not implemented.
 - Task 1.3 previously documented database identity/isolation as unverified. It is not evidence that the present configuration is safe for migration. The current task's stated tunnel configuration was not inspected or tested.
 
 ## 3. Confirmed D03 and D04 decisions
@@ -59,7 +59,7 @@ The following is verified from the current backend and prior Task 1 reports; rec
 - Subsequent `SUPER_ADMIN` creation requires approval by an existing `SUPER_ADMIN`.
 - `SUPER_ADMIN` assigns `ADMIN`.
 - `SUPER_ADMIN` or an authorized `ADMIN` may assign `PROFESSIONAL` after credential approval, or assign `RECEPTIONIST_COORDINATOR`.
-- `CLIENT` and `GUARDIAN` provisioning uses approved processes.
+- `CLIENT` may use the approved Phase 1 public registration flow; `GUARDIAN` provisioning uses a separately approved process.
 - No self-escalation or self-approval; break-glass remains disabled.
 - Privileged operations are audited.
 - Monthly `SUPER_ADMIN`/`ADMIN` access reviews; quarterly `PROFESSIONAL`/`RECEPTIONIST_COORDINATOR` reviews; immediate review after employment/responsibility change or suspected compromise.
@@ -67,6 +67,16 @@ The following is verified from the current backend and prior Task 1 reports; rec
 ### Organization and role boundary — CONFIRMED
 
 Each installation/database represents one organization. Release 1 must not add a shared multi-organization Practice model. Account role is separate from professional category, qualifications, credentials, credential verification, clinical scope, guardian relationships, consent, assignments, and service permissions. Role alone never grants clinical or clinical-record access.
+
+### Phase 1 Client registration amendment — CONFIRMED
+
+- Public self-registration is permitted only for Client / Patient (`CLIENT`) accounts.
+- The backend assigns `CLIENT` and an unverified `INACTIVE` state. Public requests cannot assign role, status, permissions, or organization identifiers.
+- A Client account becomes `ACTIVE` and email-verified only after a valid, unexpired, unused email-verification token is consumed.
+- Email verification does not create an authenticated session; login and session issuance remain a separate phase.
+- Professional and `SUPER_ADMIN` accounts remain invitation/approval or operator-provisioned only; there is no public registration path for them.
+- Registration stores only name, normalized email, and an Argon2id password hash. Confirmation fields remain client-side; Country and Postal Code are not persisted.
+- Email verification is required by this amendment. It supersedes the earlier open question about whether verification gates login.
 
 ## 4. Authentication architecture
 
@@ -314,7 +324,7 @@ Disabling MFA requires current password and a fresh TOTP/recovery proof. It must
 
 ### Email integration
 
-No email provider was identified in the current backend manifest/config. **PENDING:** provider, sender domain, DNS authentication, credential storage, data residency, delivery retries, bounce handling, templates, and retention.
+The development backend now has an opt-in Resend adapter. The developer reports that `psychedecode.com` is verified and has a development-only restricted API key; those external account/DNS facts were not independently inspected. **PENDING:** production provider operations, managed credential storage, data residency, delivery retries, bounce handling, and retention.
 
 Define an adapter such as `sendPasswordReset({ verifiedRecipient, fixedUrl, expiry })`; callers provide only an approved destination and URL, never arbitrary host/redirect. Provider credentials remain in an approved secret manager and must not be added to repository files. A mail outage must not turn a generic API response into an account-existence signal; alert internally through redacted operational telemetry.
 
@@ -378,6 +388,7 @@ model User {
   updatedAt             DateTime      @updatedAt @db.DateTime(3)
 
   sessions              AuthSession[]
+  emailVerificationToken EmailVerificationToken?
   trustedDevices        TrustedDevice[]
   mfaConfiguration      MfaConfiguration?
   recoveryCodes         RecoveryCode[]
@@ -396,6 +407,20 @@ model User {
   @@index([role])
   @@index([status])
   @@map("users")
+}
+
+model EmailVerificationToken {
+  id         String    @id @default(uuid()) @db.Char(36)
+  userId     String    @unique @db.Char(36)
+  tokenHash  String    @unique @db.Char(64)
+  expiresAt  DateTime  @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
 }
 
 model AuthSession {
@@ -591,13 +616,23 @@ The excerpt does not define clinical scope, guardian authority, consent, service
 #### `User` (existing model with proposed extensions)
 
 - **Purpose:** Account identity, credential hash, role/status, email verification marker, password lifecycle, and a monotonic session invalidation version.
-- **Fields/types/nullability:** Existing `id/fullName/email/passwordHash/role/status/createdAt/updatedAt`; add nullable `emailVerifiedAt`, nullable `passwordChangedAt`, and non-null integer `authVersion` default 0.
+- **Fields/types/nullability:** Existing `id/fullName/email/passwordHash/role/status/createdAt/updatedAt`; Phase 1 adds nullable `emailVerifiedAt`. Nullable `passwordChangedAt` and non-null integer `authVersion` default 0 remain proposed.
 - **Primary/foreign keys:** `id CHAR(36)` primary key; no foreign keys.
 - **Unique/indexes:** Unique email; existing role/status indexes. Keep email width 191 for current MySQL utf8mb4 indexing; normalize and preflight duplicates before relying on it.
 - **Delete behavior:** Define account deactivation/retention rather than physical deletion; cascade only ephemeral auth records if an account is eventually deleted under an approved retention process.
 - **Sensitive data:** `passwordHash` is a credential verifier and must be restricted/redacted. Email is personal data.
 - **Retention/transactions:** `authVersion` increments in the same transaction as password/status/role/permission changes and session revocation.
-- **Migration:** Add nullable timestamps/defaulted version and role enum values only after a reviewed migration. Whether verified email is required for login/reset remains **PENDING**; storing the verification timestamp does not itself approve a gate.
+- **Migration:** The Prisma schema includes Phase 1's nullable `emailVerifiedAt`; its additive draft exists at `prisma/migration-drafts/phase1_client_email_verification.sql` and remains unapplied. `passwordChangedAt`, `authVersion`, and role-enum changes require later review and authorization.
+
+#### `EmailVerificationToken` (Phase 1)
+
+- **Purpose:** One outstanding, single-use verification token per user.
+- **Fields/types:** UUID `id`; unique `userId`; unique SHA-256 hex `tokenHash`; required `expiresAt`; nullable `consumedAt`; `createdAt`.
+- **Relationship/deletion:** One-to-one with `User`; `onDelete:Cascade`, `onUpdate:Cascade`. Deleting a user removes its verification token.
+- **Indexes:** Unique `userId` and `tokenHash`; index on `expiresAt` for cleanup.
+- **Security/transaction:** Generate 32 cryptographically random bytes; persist only the SHA-256 token hash. Consume the token and set `User.emailVerifiedAt` / `status=ACTIVE` in one transaction. Keep consumed rows until expiry cleanup so replay is rejected.
+- **Lifetime:** 24 hours in this implementation.
+- **Migration:** Add nullable `User.emailVerifiedAt` and the token table. The unapplied review draft is `prisma/migration-drafts/phase1_client_email_verification.sql`.
 
 #### `AuthSession`
 
@@ -847,6 +882,8 @@ All payloads use JSON, Zod-like strict validation, bounded lengths, and the exis
 | Method / route | Authentication / authorization | Request and success response | Validation, rate limit, audit, errors |
 |---|---|---|---|
 | `GET /api/auth/csrf` *(proposed)* | Anonymous bootstrap | No body; returns short-lived CSRF token and sets pre-auth context as designed. | Exact origin; rate-limited by IP. No account data. Mechanics **PENDING**. |
+| `POST /api/auth/register` *(Phase 1)* | Anonymous; public Client registration only | `{ fullName, email, password }`; `202 { success: true, data: { message } }`. Backend assigns `CLIENT` and `INACTIVE`. | Strict schema; normalize email; minimum 12 characters; Argon2id; duplicate-safe generic response; 10 requests/IP/15 min; no session. Email adapter must be configured or the endpoint returns generic `503` before creating records. |
+| `POST /api/auth/verify-email` *(Phase 1)* | Anonymous; one-time token possession | `{ token }`; `200 { success: true, data: { verified: true } }`. | SHA-256 token lookup; 24-hour expiry; one-use transactional consume and activation; 20 requests/IP/15 min; generic invalid/expired/reused response; no session. |
 | `POST /api/auth/login` | Anonymous; valid pre-auth CSRF/origin | `{ email, password, rememberMe? }`; returns `{ challengeRequired: true, challengeToken }` or `{ authenticated: true, user, csrfToken }` with session cookie as allowed by role/MFA. | Normalize email; required strings; password bounded; generic `401 INVALID_CREDENTIALS`; candidate 10/account/15m and 20/IP/15m. Audit success/failure with pseudonymous account key; never include password. |
 | `POST /api/auth/mfa/challenge` | Anonymous, possession of short-lived challenge | `{ challengeToken, code }`; returns authenticated minimal user/CSRF response and sets session cookie. | TOTP format only; one-time challenge, expiry, attempt cap; candidate 5 attempts/challenge and 10/IP/5m. Audit challenge success/failure/replay; generic `401 MFA_FAILED`, `429`. |
 | `POST /api/auth/logout` | Current session | Empty body; `{ loggedOut: true }`; clears cookie. | CSRF+Origin; revoke current session immediately. Audit `SESSION_REVOKED`. Idempotent generic success for absent/expired session. |
@@ -881,7 +918,7 @@ The existing centralized error handler already uses fixed public messages for kn
 
 ### Operator-only provisioning API boundary
 
-No public registration or public super-admin endpoint is allowed. Internal candidate routes (paths are **PROPOSED**, not approved) are:
+Public registration is limited to `CLIENT` by the Phase 1 amendment. No public professional or `SUPER_ADMIN` registration endpoint is allowed. Internal candidate routes (paths are **PROPOSED**, not approved) are:
 
 - `POST /api/admin/role-change-requests` — authenticated authorized operator; request `{ targetUserId, role, reasonCode, evidenceReference? }`; returns request ID/state.
 - `POST /api/admin/role-change-requests/:id/approve` and `/reject` — authorized approver distinct from requester, recent password+TOTP; decision/reason reference; audit all outcomes.
@@ -956,20 +993,20 @@ Audit event retention, legal hold, privacy deletion behavior, immutable export, 
 
 ## 16. Dependency and external-service assessment
 
-No package was installed, removed, or updated.
+Phase 1 added `argon2` 0.45.2. No other dependency was installed, removed, or updated for the Phase 1 implementation.
 
 | Capability | Current presence/use | Proposed selection criteria and security/operations impact | Approval |
 |---|---|---|---|
-| Argon2id | `bcrypt` exists; no Argon2 dependency or auth code found. | Maintained async Argon2id binding, safe salt/encoded hash format, resource bounds, supported Node/Windows/Linux deployment builds, reproducible parameter benchmarking. Native build/runtime compatibility and CPU/memory capacity affect release. | **PENDING** package/version and parameters. |
+| Argon2id | Phase 1 uses `argon2` 0.45.2 with Argon2id for public Client registration; legacy `bcrypt` remains present but unused by this flow. | Verify native/prebuilt compatibility on supported deployment runtimes, benchmark memory/CPU parameters, and define legacy credential handling before login is implemented. | Package/version implemented for Phase 1; production-equivalent benchmark and legacy policy remain **PENDING**. |
 | TOTP | No TOTP dependency found. | Maintained implementation with configurable period/digits/clock window, secret provisioning, replay-counter support; verify testability and no secret logging. | **PENDING** package and TOTP parameters. |
 | Secure cookies | `cookie-parser` exists but is not mounted; no auth cookies. | Express cookie serialization/parsing with HttpOnly/Secure/SameSite/host-only attributes; secure behind TLS proxy; no raw token logs. | Cookie policy proposed; framework usage approval at implementation review. |
 | CSRF | No CSRF middleware/package found. | Synchronizer token or reviewed signed double-submit with origin validation; login/reset pre-auth coverage; strict tests. Avoid selecting library without testing Express 5 behavior. | **PENDING** mechanism/package. |
-| Email | No email provider/integration identified. | Adapter with fixed allowed URLs, generic request response, retries, bounce/error handling, template redaction, domain authentication, secret-manager credentials, privacy/data-residency review. | **PENDING** provider, domain, credentials, operations. |
+| Email | Resend SDK and adapter are configured for local development only; API key and sender are loaded from development environment variables. | Keep production unconfigured until separately approved; add operational handling for retries, bounces, managed credentials, and data residency before production use. | Development adapter implemented; production operations remain **PENDING**. |
 | Shared rate limit | `express-rate-limit` exists, current configuration process-local. | Shared TTL backend for replicas; atomic counters, bounded storage, privacy-preserving keys, outage behavior and monitoring. Redis is an option only if approved/available. | **PENDING** backend/provider and thresholds. |
 | Secret encryption/KMS | No KMS/field-encryption integration identified. | Authenticated encryption/envelope encryption, key versioning/rotation, least-privilege service access, backup/recovery, key separation from DB. | **PENDING** KMS provider, cipher implementation, lifecycle. |
 | Password blocklist/breach checks | No implementation identified. | Local curated list or privacy-preserving breach check; never send raw password. Define refresh, outage, normalization, false-positive support. | **PENDING** source/provider and policy. |
 | Prisma/MySQL | Prisma Client and MySQL schema exist. | Transaction support for single-use tokens, replay counters, session revocation, and role changes; test against isolated disposable DB only if authorized. | Schema and migration separately approved. |
-| Zod | Present in dependencies; no auth request schemas inspected. | Strict request schemas, bounded inputs, stable generic errors; never include input secrets in validation error output. | Existing dependency, actual auth use not implemented. |
+| Zod | Present and used by Phase 1 registration/verification routes with strict schemas and bounded inputs. | Preserve strict request schemas and stable generic errors; never include input secrets in validation error output. | Phase 1 use implemented; future auth schemas remain to be reviewed. |
 | JWT | `jsonwebtoken` exists, unused in inspected source. | Not needed for opaque sessions; if future choice changes, define revocation, claim freshness, key rotation, audience/issuer, and storage/CSRF model. | Recommendation: do not introduce for Release 1. |
 
 ## 17. Testing and environment isolation
@@ -982,6 +1019,8 @@ No package was installed, removed, or updated.
 - **Property/concurrency tests:** Race two uses of one reset/MFA/recovery token and assert exactly one succeeds; race role changes/session validation and assert revoked privilege does not survive.
 - **No production credentials:** Set a sanitized `NODE_ENV=test` and synthetic unusable `DATABASE_URL` before importing server modules; do not load a developer `.env` during tests. Prefer separating app creation from dotenv loading so unit tests import no environment side effects. CI should not inject production DB credentials into test jobs.
 - **No implicit Prisma generation/migration in test:** The present `npm test` invokes build/Prisma generation before Node tests. Future test scripts should make environment boundaries explicit and must not run migrate/seed/db push/reset. Generation itself is not a database write but should still be separated from credential-bearing runtime configuration.
+
+Phase 1 tests cover registration validation, normalization, role-escalation rejection, Argon2id/token hashing, duplicate handling, verification success/expiry/replay, no session creation, email-delivery failure, and both endpoint-specific rate limits using mocked persistence and a local-only email adapter.
 
 ### Required coverage
 
@@ -1039,9 +1078,9 @@ No schema edits, migration files, migration commands, database connections, SQL,
 
 ## 20. Outstanding decisions requiring human approval
 
-1. **Password implementation:** Argon2id library/package/version, benchmark target/work factor, maximum byte length, blocklist source, compromised-password service, and legacy verifier enablement.
-2. **Email verification:** Whether unverified email blocks login, reset, or privilege activation; existing D03 does not state this.
-3. **Email delivery:** Provider, sender domain, URL allowlist, retry/bounce behavior, credentials and data residency.
+1. **Password implementation:** Production benchmark target/work factor, blocklist source, compromised-password service, and legacy verifier enablement. Phase 1 uses `argon2` 0.45.2 with Argon2id, 64 MiB memory, three iterations, one lane, and a 1,024-byte input ceiling; production-equivalent benchmarking remains required.
+2. **Email verification:** The login gate and 24-hour token lifetime are confirmed/implemented for Phase 1. Email provider, sender domain, delivery retries, credentials, data residency, and verification-page deployment remain pending.
+3. **Email delivery:** Production provider operations, retry/bounce behavior, managed credentials, and data residency; development Resend integration is implemented.
 4. **MFA implementation:** TOTP library, digits/period/skew, challenge lifetime, enrollment grace, optional-role default, and exact lost-factor identity verification.
 5. **Trusted device:** Enrollment UX, device-token lifetime/rotation, treatment on shared/public devices, session concurrency cap, and whether trusted device can ever skip mandatory MFA. Recommend no skip.
 6. **Re-authentication:** Freshness duration and exact sensitive-action list. Recommend five-minute proof for high-risk actions, but this is not approved.
@@ -1058,10 +1097,10 @@ No schema edits, migration files, migration commands, database connections, SQL,
 
 ## 21. Implementation task sequence for Tasks 2.3 onward
 
-Subject to human approval; no item is authorized or implemented by this document.
+Remaining tasks are subject to their own approval. The Phase 1 user instruction authorized only Client registration/email verification and an unapplied migration draft; it does not authorize the later phases below.
 
 1. **Task 2.3 — Decisions and auth foundation:** Close pending architecture/security decisions; approve model/API contracts; establish sanitized test configuration; choose provider interfaces and session middleware boundaries.
-2. **Task 2.4 — Schema and password/session core:** In a separately authorized implementation task, prepare/review schema and migration; implement Argon2id, approved legacy-hash transition, login, opaque sessions, cookies, CSRF/origin, session management, and tests. Do not execute production migration absent separate approval.
+2. **Task 2.4 — Login/session core:** In a separately authorized implementation task, prepare/review session schema; implement login, opaque sessions, cookies, CSRF/origin, session management, verification gating, and tests. Do not execute production migration absent separate approval.
 3. **Task 2.5 — MFA and recovery:** Implement encrypted TOTP enrollment/challenge/replay protection, recovery codes, trusted devices, role-based MFA enforcement, and secure mandatory-MFA recovery.
 4. **Task 2.6 — Password reset and authorization:** Add email adapter, reset flows, password changes, service-level role/permission and object authorization, client/guardian/professional relationship checks, and related tests.
 5. **Task 2.7 — D04 provisioning and audit:** Implement one-time bootstrap, role-change approval, authorized Admin capability grants, professional credential approval, coordinator/client/guardian provisioning, access reviews, and append-only audit controls.
@@ -1112,7 +1151,7 @@ After creating this design report, the expected status is the same pre-existing 
 
 No pre-existing changes were reverted or overwritten.
 
-## 23. Final verification and stop condition
+## 23. Task 2.2 design-task verification and stop condition
 
 - Only the requested Markdown design report was added.
 - No application source, Prisma schema, Prisma migration, test, environment, frontend, package manifest/lockfile, script, or deployment file was modified.
@@ -1124,3 +1163,29 @@ No pre-existing changes were reverted or overwritten.
 - Tests and builds were not run for this documentation-only task.
 
 **Stop here:** this design is ready for human review and approval. Authentication implementation and all schema/database operations remain out of scope until separately authorized.
+
+## 24. Phase 1 Client registration and email verification implementation
+
+This section records the separately authorized Phase 1 implementation. It supersedes earlier statements in this document that public registration was prohibited or that the email-verification login gate was undecided. All other approved authentication, session, MFA, professional approval, and authorization decisions remain unchanged.
+
+- **Registration:** `POST /api/auth/register` strictly accepts `fullName`, `email`, and `password`. Email is trimmed/lowercased; name is trimmed; passwords require at least 12 Unicode code points and are capped at 1,024 UTF-8 bytes.
+- **Account state:** The server assigns role `CLIENT`, status `INACTIVE`, and `emailVerifiedAt=NULL`. Request-supplied role/status/permissions/organization fields are rejected. Country and Postal Code are not accepted or persisted.
+- **Password storage:** `argon2` 0.45.2 Argon2id with `memoryCost=65536`, `timeCost=3`, and `parallelism=1`. These initial parameters require load/security benchmarking before production use.
+- **Verification:** A 32-byte cryptographically random token is encoded base64url; only its SHA-256 hash is stored. One token per user expires after 24 hours. The token is placed in the verification URL fragment and is consumed transactionally with account activation.
+- **Session boundary:** Registration and verification issue no cookie/session. Login remains a separate future phase and must check `emailVerifiedAt` and account status.
+- **Duplicate handling:** New and duplicate addresses receive the same generic `202` response. Duplicate attempts do not change credentials or issue a new token.
+- **Rate limits:** 10 registration requests/IP/15 minutes and 20 verification attempts/IP/15 minutes, in addition to the existing global process-local limit. Shared-store and trusted-proxy configuration remain deployment prerequisites for multi-instance/reverse-proxy use.
+- **Email delivery at Phase 1:** No provider or existing adapter was present at that point. A narrow `EmailDeliveryService` interface and unconfigured implementation were added. The later development-only Resend integration is recorded in section 25.
+- **Verification URL:** `EMAIL_VERIFICATION_URL` must be a full URL on an origin listed in `FRONTEND_URL`, without query or fragment; production requires HTTPS.
+- **Schema/migration:** `User.emailVerifiedAt` and a one-to-one `EmailVerificationToken` model were added. Its token hash and user ID are unique; expiry is indexed; deleting a user cascades to its token. An offline schema-to-schema diff created `prisma/migration-drafts/phase1_client_email_verification.sql`, outside the deployable migrations directory. It has not been applied.
+- **Existing accounts:** No account records were read or changed. Existing users receive no verification timestamp from this schema change; the future login phase needs an approved legacy-account verification/activation plan before enforcing the verification gate.
+- **Verification boundary:** No database was connected, no SQL was run, no migration was applied, and no users were created. Backend tests use mocked persistence and local in-memory email delivery.
+
+## 25. Development-only Resend email delivery
+
+- The official `resend` Node.js SDK is installed and wrapped by `ResendEmailDeliveryService`, which preserves the existing `EmailDeliveryService` contract and sends the existing verification URL in plain-text and HTML messages.
+- `RESEND_API_KEY` and `EMAIL_FROM` are optional as a pair, and are accepted only when `NODE_ENV=development`. Partial configuration, a different sender, or either setting in another environment fails configuration without echoing values. The configured sender is `PsycheDecode <no-reply@psychedecode.com>`.
+- `server.ts` selects the Resend adapter only when the parsed development configuration contains both values; otherwise it retains `UnconfiguredEmailDeliveryService`. Production remains unconfigured by design.
+- API error responses and thrown transport errors are replaced with a fixed sanitized delivery error; provider details, API keys, and verification URLs are not logged.
+- `.env.example` contains empty placeholders. `.env` is ignored by Git. Never commit the local key.
+- Adapter tests inject a mocked Resend client. No Resend request or real email was sent during implementation. Domain verification and API-key permissions are based on developer-provided context and were not checked against the Resend account.

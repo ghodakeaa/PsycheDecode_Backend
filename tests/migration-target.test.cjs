@@ -15,6 +15,63 @@ test("migration target accepts only an exact approved development host, port, an
   );
 });
 
+test("migration target normalizes host, default port, and database name consistently", () => {
+  assert.equal(
+    validateMigrationTarget({
+      NODE_ENV: "development",
+      DATABASE_URL:
+        "mysql://synthetic-user:synthetic-password@DEV-DB.EXAMPLE/PsycheDecode_Dev",
+      PRISMA_MIGRATION_ALLOWED_TARGETS:
+        "mysql://dev-db.example:3306/psychedecode_dev",
+    }),
+    "dev-db.example:3306/psychedecode_dev",
+  );
+});
+
+test("migration target rejects the protected Hostinger database before allowlist checks", () => {
+  const protectedEnvironment = {
+    NODE_ENV: "development",
+    DATABASE_URL:
+      "mysql://synthetic-user:synthetic-password@psychedecode-o75kex/PsycheDecode",
+  };
+
+  assert.throws(
+    () => validateMigrationTarget(protectedEnvironment),
+    { message: "Protected database migration target is not permitted." },
+  );
+  assert.throws(
+    () => validateMigrationTarget({
+      ...protectedEnvironment,
+      PRISMA_MIGRATION_ALLOWED_TARGETS:
+        "mysql://psychedecode-o75kex:3306/psychedecode",
+    }),
+    { message: "Protected database migration target is not permitted." },
+  );
+  assert.throws(
+    () => validateMigrationTarget({
+      ...protectedEnvironment,
+      DATABASE_URL:
+        "mysql://synthetic-user:synthetic-password@psychedecode-o75kex:3406/PsycheDecode",
+      PRISMA_MIGRATION_ALLOWED_TARGETS:
+        "mysql://psychedecode-o75kex:3406/psychedecode",
+    }),
+    { message: "Protected database migration target is not permitted." },
+  );
+});
+
+test("protected target matching normalizes host and database case and explicit default port", () => {
+  assert.throws(
+    () => validateMigrationTarget({
+      NODE_ENV: "development",
+      DATABASE_URL:
+        "mysql://synthetic-user:synthetic-password@PSYCHEDECODE-O75KEX.:03306/PSYCHEDECODE",
+      PRISMA_MIGRATION_ALLOWED_TARGETS:
+        "mysql://psychedecode-o75kex:3306/PsycheDecode",
+    }),
+    { message: "Protected database migration target is not permitted." },
+  );
+});
+
 test("migration target rejects missing database configuration and allowlist", () => {
   assert.throws(
     () => validateMigrationTarget({ NODE_ENV: "development" }),

@@ -4,12 +4,14 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import type { PrismaClient } from "@prisma/client";
 import { ApiError, errorHandler } from "./middleware/errorHandler";
+import { AuthRouteOptions, createAuthRouter } from "./routes/authRoutes";
 
 type DatabaseHealthClient = Pick<PrismaClient, "$queryRaw">;
 
 export function createApp(
   database: DatabaseHealthClient,
   allowedOrigins: string[],
+  authOptions: AuthRouteOptions = {},
 ): express.Express {
   const app = express();
 
@@ -53,6 +55,8 @@ export function createApp(
       next(new ApiError(503, "SERVICE_UNAVAILABLE", "Service temporarily unavailable."));
     }
   });
+
+  app.use("/api/auth", createAuthRouter(authOptions));
 
   app.use((_req, _res, next) => {
     next(new ApiError(404, "NOT_FOUND", "Route not found."));

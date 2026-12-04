@@ -5,15 +5,25 @@ import prisma from "./config/database";
 import { parseAppConfig } from "./config/env";
 import type { AppConfig } from "./config/env";
 import { createApp } from "./app";
+import {
+  ClientRegistrationService,
+  PrismaClientRegistrationRepository,
+} from "./auth/clientRegistration";
+import { createEmailDeliveryService } from "./auth/emailDelivery";
 
-type ServerDatabase = Pick<PrismaClient, "$queryRaw" | "$disconnect">;
+type ServerDatabase = PrismaClient;
 
 export function startServer(
   config: AppConfig = parseAppConfig(),
   database: ServerDatabase = prisma,
   host = "0.0.0.0",
 ): { server: Server; shutdown: () => Promise<void> } {
-  const app = createApp(database, config.allowedOrigins);
+  const registrationService = new ClientRegistrationService(
+    new PrismaClientRegistrationRepository(database),
+    createEmailDeliveryService(config),
+    config.emailVerificationUrl,
+  );
+  const app = createApp(database, config.allowedOrigins, { registrationService });
   const server = app.listen(config.port, host, () => {
     const address = server.address();
     const port = address && typeof address === "object" ? address.port : config.port;

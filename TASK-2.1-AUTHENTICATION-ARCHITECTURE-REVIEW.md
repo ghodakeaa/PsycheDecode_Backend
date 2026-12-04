@@ -131,7 +131,7 @@ All responses and error details must avoid revealing whether an email/account ex
 | `POST /api/auth/mfa/recovery` | Separate secure recovery flow, especially for mandatory-MFA roles; requires controlled identity/approval checks and audit. Do not treat password reset as MFA recovery. |
 | Internal/operator-only bootstrap and privileged account/role operations | No public `SUPER_ADMIN` registration endpoint. Use a one-time controlled initial setup and explicitly approved subsequent `SUPER_ADMIN` creation. Restrict `ADMIN`/`PROFESSIONAL` assignment and activation to an approved workflow, with credential verification for professionals. Endpoint shape and operators must be decided before implementation. |
 
-There is no public registration endpoint in the initial D03 scope. CLIENT/GUARDIAN enrollment and account provisioning must follow approved processes, not create privilege through request-supplied role fields.
+At the time of this review, there was no public registration endpoint in the initial D03 scope. This historical statement is superseded by the confirmed Phase 1 decision recorded in `TASK-2.2-FINAL-AUTHENTICATION-ARCHITECTURE-AND-SCHEMA-DESIGN.md`: public registration is now permitted only for `CLIENT`, with backend-assigned role and mandatory email verification. Public professional, `SUPER_ADMIN`, and `GUARDIAN` registration remain prohibited; request-supplied role fields must never grant privilege.
 
 ## 8. Session, token, and request security recommendations
 

@@ -18,6 +18,7 @@
   "type": "commonjs",
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "argon2": "^0.45.2",
     "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -27,6 +28,7 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "prisma": "^6.19.3",
+    "resend": "^6.41.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -41,6 +43,7 @@
   },
   "allowScripts": {
     "@prisma/engines@6.19.3": true,
-    "@prisma/client@6.19.3": true
+    "@prisma/client@6.19.3": true,
+    "argon2@0.45.2": true
   }
 }

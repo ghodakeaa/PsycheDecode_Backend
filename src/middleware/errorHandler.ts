@@ -9,13 +9,29 @@ const publicErrors: Record<string, { status: number; message: string }> = {
     status: 400,
     message: "Request body must be valid JSON.",
   },
+  INVALID_REQUEST: {
+    status: 400,
+    message: "Request is invalid.",
+  },
+  INVALID_VERIFICATION_TOKEN: {
+    status: 400,
+    message: "Verification token is invalid or expired.",
+  },
   NOT_FOUND: {
     status: 404,
     message: "Route not found.",
   },
+  TOO_MANY_REQUESTS: {
+    status: 429,
+    message: "Too many requests. Please try again later.",
+  },
   SERVICE_UNAVAILABLE: {
     status: 503,
     message: "Service temporarily unavailable.",
+  },
+  EMAIL_DELIVERY_UNAVAILABLE: {
+    status: 503,
+    message: "Email delivery is temporarily unavailable.",
   },
 };
 

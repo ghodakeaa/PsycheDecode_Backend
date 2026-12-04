@@ -1,6 +1,9 @@
 export interface AppConfig {
   port: number;
   allowedOrigins: string[];
+  emailVerificationUrl?: string;
+  resendApiKey?: string;
+  emailFrom?: string;
 }
 
 export function parseAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -59,5 +62,55 @@ export function parseAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig 
     }
   }
 
-  return { port, allowedOrigins };
+  const emailVerificationUrl = env.EMAIL_VERIFICATION_URL?.trim();
+  if (emailVerificationUrl) {
+    let parsedVerificationUrl: URL;
+    try {
+      parsedVerificationUrl = new URL(emailVerificationUrl);
+    } catch {
+      throw new Error("EMAIL_VERIFICATION_URL must be a valid frontend URL.");
+    }
+
+    if (
+      (parsedVerificationUrl.protocol !== "http:" && parsedVerificationUrl.protocol !== "https:")
+      || parsedVerificationUrl.username
+      || parsedVerificationUrl.password
+      || parsedVerificationUrl.search
+      || parsedVerificationUrl.hash
+      || !allowedOrigins.includes(parsedVerificationUrl.origin)
+    ) {
+      throw new Error("EMAIL_VERIFICATION_URL must be an allowlisted frontend URL without query or fragment.");
+    }
+
+    if (env.NODE_ENV === "production" && parsedVerificationUrl.protocol !== "https:") {
+      throw new Error("EMAIL_VERIFICATION_URL must use HTTPS in production.");
+    }
+  }
+
+  const resendApiKey = env.RESEND_API_KEY?.trim();
+  const emailFrom = env.EMAIL_FROM?.trim();
+  const hasResendApiKey = Boolean(resendApiKey);
+  const hasEmailFrom = Boolean(emailFrom);
+
+  if (hasResendApiKey !== hasEmailFrom) {
+    throw new Error("RESEND_API_KEY and EMAIL_FROM must both be configured.");
+  }
+  if (hasEmailFrom) {
+    if (emailFrom !== "PsycheDecode <no-reply@psychedecode.com>") {
+      throw new Error("EMAIL_FROM must match the verified PsycheDecode sender.");
+    }
+    if (env.NODE_ENV !== "development" && env.NODE_ENV !== "production") {
+      throw new Error("Resend email delivery is not supported in this environment.");
+    }
+    if (!emailVerificationUrl) {
+      throw new Error("EMAIL_VERIFICATION_URL is required when Resend is configured.");
+    }
+  }
+
+  return {
+    port,
+    allowedOrigins,
+    ...(emailVerificationUrl ? { emailVerificationUrl } : {}),
+    ...(hasResendApiKey && resendApiKey && emailFrom ? { resendApiKey, emailFrom } : {}),
+  };
 }

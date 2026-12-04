@@ -1,6 +1,9 @@
 require("dotenv/config");
 
 const FORBIDDEN_ENVIRONMENT_LABEL = /(^|[._-])(prod(?:uction)?|stage|staging)(?=$|[._-])/i;
+const PROTECTED_TARGETS = new Set([
+  "psychedecode-o75kex/psychedecode",
+]);
 
 function parseTarget(value, allowCredentials) {
   let url;
@@ -31,12 +34,21 @@ function parseTarget(value, allowCredentials) {
     throw new Error("Migration target configuration is invalid.");
   }
 
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
   if (FORBIDDEN_ENVIRONMENT_LABEL.test(host) || FORBIDDEN_ENVIRONMENT_LABEL.test(database)) {
     throw new Error("Only an explicitly allowlisted development database target is permitted.");
   }
 
-  return `${host}:${url.port || "3306"}/${database}`;
+  const port = url.port ? String(Number(url.port)) : "3306";
+  return {
+    host,
+    port,
+    database: database.toLowerCase(),
+  };
+}
+
+function formatTarget(target) {
+  return `${target.host}:${target.port}/${target.database}`;
 }
 
 function validateMigrationTarget(env) {
@@ -48,22 +60,27 @@ function validateMigrationTarget(env) {
     throw new Error("Migration target configuration is required.");
   }
 
+  const currentTarget = parseTarget(env.DATABASE_URL, true);
+  if (PROTECTED_TARGETS.has(`${currentTarget.host}/${currentTarget.database}`)) {
+    throw new Error("Protected database migration target is not permitted.");
+  }
+
   if (!env.PRISMA_MIGRATION_ALLOWED_TARGETS) {
     throw new Error("No approved development migration targets are configured.");
   }
 
-  const currentTarget = parseTarget(env.DATABASE_URL, true);
   const approvedTargets = env.PRISMA_MIGRATION_ALLOWED_TARGETS
     .split(",")
     .map((target) => target.trim())
     .filter(Boolean)
-    .map((target) => parseTarget(target, false));
+    .map((target) => formatTarget(parseTarget(target, false)));
 
-  if (!approvedTargets.includes(currentTarget)) {
+  const formattedCurrentTarget = formatTarget(currentTarget);
+  if (!approvedTargets.includes(formattedCurrentTarget)) {
     throw new Error("The configured database is not an approved development migration target.");
   }
 
-  return currentTarget;
+  return formattedCurrentTarget;
 }
 
 if (require.main === module) {

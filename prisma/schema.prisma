@@ -30,11 +30,28 @@ model User {
   passwordHash String        @db.VarChar(255)
   role         UserRole      @default(CLIENT)
   status       AccountStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?  @db.DateTime(3)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  emailVerificationToken EmailVerificationToken?
+
   @@index([role])
   @@index([status])
   @@map("users")
+}
+
+model EmailVerificationToken {
+  id         String    @id @default(uuid()) @db.Char(36)
+  userId     String    @unique @db.Char(36)
+  tokenHash  String    @unique @db.Char(64)
+  expiresAt  DateTime  @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
 }
