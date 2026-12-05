@@ -1,4 +1,3 @@
-import "dotenv/config";
 import type { Server } from "node:http";
 import type { PrismaClient } from "@prisma/client";
 import prisma from "./config/database";
@@ -69,5 +68,6 @@ export function startServer(
 }
 
 if (require.main === module) {
+  require("dotenv/config");
   startServer();
 }
